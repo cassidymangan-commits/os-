@@ -1,0 +1,1204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Broker OS — Prospecting</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink:#12161c; --panel:#1b222c; --panel2:#232c38; --line:#31404f;
+  --text:#e8edf2; --dim:#93a3b3; --faint:#5d6d7d;
+  --signal:#ff7a1a;         /* safety orange — hot leads, primary action */
+  --signal-dim:#b35314;
+  --steel:#4f8fc0;          /* steel blue — cool end of score ramp */
+  --ok:#4fc06f; --warn:#e0b13f; --bad:#e05a4f;
+  --mono:'IBM Plex Mono',monospace; --cond:'Barlow Condensed',sans-serif;
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--text);
+  font-family:'Barlow',sans-serif;font-size:15px}
+button{font-family:inherit;border:none;cursor:pointer}
+input,textarea,select{font-family:inherit;font-size:15px;background:var(--ink);
+  color:var(--text);border:1px solid var(--line);border-radius:6px;padding:9px 10px;width:100%}
+input:focus,textarea:focus,select:focus{outline:2px solid var(--signal);outline-offset:-1px}
+::placeholder{color:var(--faint)}
+
+/* ---------- top bar ---------- */
+#topbar{position:fixed;top:0;left:0;right:0;z-index:1200;background:var(--panel);
+  border-bottom:1px solid var(--line);padding:8px 12px;display:flex;align-items:center;gap:10px}
+#topbar .brand{font-family:var(--cond);font-weight:700;font-size:19px;letter-spacing:.06em;
+  text-transform:uppercase}
+#topbar .brand em{color:var(--signal);font-style:normal}
+#topbar .stat{font-family:var(--mono);font-size:11px;color:var(--dim);margin-left:auto;text-align:right;line-height:1.35}
+#topbar .iconbtn{background:var(--panel2);color:var(--text);border:1px solid var(--line);
+  border-radius:8px;width:36px;height:36px;font-size:16px;flex:none}
+
+/* ---------- filter chips ---------- */
+#chips{position:fixed;top:53px;left:0;right:0;z-index:1150;display:flex;gap:6px;
+  overflow-x:auto;padding:8px 12px;scrollbar-width:none}
+#chips::-webkit-scrollbar{display:none}
+.chip{flex:none;background:var(--panel);border:1px solid var(--line);color:var(--dim);
+  border-radius:999px;padding:6px 13px;font-size:13px;font-weight:600;white-space:nowrap}
+.chip.on{background:var(--signal);border-color:var(--signal);color:#181008}
+
+/* ---------- map ---------- */
+#map{position:fixed;inset:0;z-index:1}
+.leaflet-container{background:#0d1117;font:inherit}
+.score-tip{background:var(--panel);border:1px solid var(--line);color:var(--text);
+  font-family:var(--mono);font-size:11px;border-radius:6px;padding:4px 7px;box-shadow:none}
+.score-tip::before{display:none}
+
+/* ---------- bottom sheet ---------- */
+#sheet{position:fixed;left:0;right:0;bottom:0;z-index:1300;background:var(--panel);
+  border-top:2px solid var(--signal);border-radius:16px 16px 0 0;max-height:82vh;
+  transform:translateY(105%);transition:transform .22s ease;display:flex;flex-direction:column}
+#sheet.open{transform:translateY(0)}
+#sheet .griptap{padding:10px 0 6px;flex:none;cursor:pointer}
+#sheet .grip{width:44px;height:4px;border-radius:2px;background:var(--line);margin:0 auto}
+#sheet .body{overflow-y:auto;padding:6px 16px 28px;-webkit-overflow-scrolling:touch;position:relative}
+
+.card-head{display:flex;align-items:flex-start;gap:12px;margin-bottom:4px}
+.card-head h2{font-family:var(--cond);font-size:24px;font-weight:700;line-height:1.1;
+  text-transform:uppercase;letter-spacing:.02em}
+.card-head .pid{font-family:var(--mono);font-size:11px;color:var(--faint);margin-top:3px}
+.scorebox{flex:none;margin-left:auto;text-align:center;border:1px solid var(--line);
+  border-radius:10px;padding:6px 12px;background:var(--panel2)}
+.scorebox b{display:block;font-family:var(--mono);font-size:26px;line-height:1}
+.scorebox span{font-size:10px;color:var(--dim);letter-spacing:.12em;text-transform:uppercase}
+
+.flags{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.flag{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;
+  border-radius:5px;padding:3px 8px;background:var(--panel2);border:1px solid var(--line);color:var(--dim)}
+.flag.hot{background:rgba(255,122,26,.15);border-color:var(--signal);color:var(--signal)}
+.flag.ok{background:rgba(79,192,111,.12);border-color:var(--ok);color:var(--ok)}
+.flag.bad{background:rgba(224,90,79,.12);border-color:var(--bad);color:var(--bad)}
+
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+.cell{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.cell label{display:block;font-size:10px;color:var(--dim);letter-spacing:.1em;text-transform:uppercase;margin-bottom:2px}
+.cell b{font-family:var(--mono);font-size:14px;font-weight:500}
+.cell.wide{grid-column:1/-1}
+
+.sec{margin:16px 0 6px;font-family:var(--cond);font-size:14px;font-weight:700;
+  letter-spacing:.14em;text-transform:uppercase;color:var(--dim);
+  display:flex;align-items:center;gap:8px}
+.sec::after{content:'';flex:1;height:1px;background:var(--line)}
+
+.field{margin-bottom:9px}
+.field label{display:block;font-size:12px;color:var(--dim);margin-bottom:4px;font-weight:600}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.btn{border-radius:8px;padding:11px 14px;font-size:14px;font-weight:700;
+  background:var(--panel2);color:var(--text);border:1px solid var(--line);flex:1;min-width:30%}
+.btn.primary{background:var(--signal);color:#181008;border-color:var(--signal)}
+.btn.small{flex:none;min-width:0;padding:8px 12px;font-size:13px}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.45}
+
+.linkrow{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.linkrow a{flex:1;min-width:28%;text-align:center;background:var(--panel2);color:var(--steel);
+  border:1px solid var(--line);border-radius:8px;padding:10px 6px;font-size:13px;
+  font-weight:700;text-decoration:none}
+
+.list-item{background:var(--panel2);border:1px solid var(--line);border-radius:8px;
+  padding:10px 12px;margin-bottom:8px;font-size:13px}
+.list-item b{font-family:var(--mono);font-size:13px}
+.list-item .sub{color:var(--dim);margin-top:2px}
+.mono{font-family:var(--mono)}
+
+/* score breakdown */
+.bd{font-family:var(--mono);font-size:12px;color:var(--dim);background:var(--panel2);
+  border:1px solid var(--line);border-radius:8px;padding:10px 12px;line-height:1.7}
+.bd b{color:var(--text)}
+
+/* ---------- overlays: settings, list view, toast ---------- */
+.overlay{position:fixed;inset:0;z-index:1400;background:var(--ink);display:none;
+  flex-direction:column;padding:14px 16px;overflow-y:auto}
+.overlay.open{display:flex}
+.overlay h1{font-family:var(--cond);font-size:22px;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
+.overlay .close{position:absolute;top:12px;right:14px;background:var(--panel2);
+  border:1px solid var(--line);color:var(--text);border-radius:8px;width:36px;height:36px;font-size:16px}
+.hint{font-size:13px;color:var(--dim);margin:2px 0 14px;line-height:1.45}
+
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(80px);
+  z-index:2000;background:var(--panel2);border:1px solid var(--signal);color:var(--text);
+  border-radius:10px;padding:11px 18px;font-size:14px;font-weight:600;transition:transform .2s;
+  max-width:90vw;text-align:center}
+#toast.show{transform:translateX(-50%) translateY(0)}
+
+#loading{position:fixed;inset:0;z-index:1500;background:rgba(13,17,23,.88);display:none;
+  align-items:center;justify-content:center;flex-direction:column;gap:14px;text-align:center;padding:20px}
+#loading.show{display:flex}
+#loading .pulse{width:14px;height:14px;border-radius:50%;background:var(--signal);
+  animation:pulse 1s infinite alternate}
+@keyframes pulse{from{transform:scale(.7);opacity:.5}to{transform:scale(1.3);opacity:1}}
+#loading .msg{font-family:var(--mono);font-size:13px;color:var(--dim)}
+@media (prefers-reduced-motion: reduce){
+  #sheet{transition:none} #loading .pulse{animation:none} #toast{transition:none}
+}
+
+/* assemblage mode banner */
+#asmbar{position:fixed;bottom:0;left:0;right:0;z-index:1250;background:var(--signal);
+  color:#181008;padding:12px 16px;display:none;align-items:center;gap:10px;font-weight:700}
+#asmbar.on{display:flex}
+#asmbar .count{font-family:var(--mono)}
+#asmbar button{background:#181008;color:var(--signal);border-radius:8px;padding:9px 14px;font-weight:700}
+/* ---------- one-pager ---------- */
+#onepager{background:var(--ink)}
+#bovpage{background:#fff;color:#141922;border-radius:10px;padding:26px 28px;max-width:760px;
+  margin:0 auto;font-family:'Barlow',sans-serif}
+.bp-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;
+  border-bottom:3px solid #ff7a1a;padding-bottom:12px;margin-bottom:14px}
+.bp-kicker{font-size:10px;letter-spacing:.18em;color:#b35314;font-weight:700}
+#bovpage h1{font-family:'Barlow Condensed';font-size:26px;text-transform:uppercase;line-height:1.05;margin:2px 0}
+.bp-sub{font-size:12px;color:#5d6d7d}
+.bp-brand{font-family:'Barlow Condensed';font-weight:700;font-size:18px;letter-spacing:.06em;color:#141922}
+.bp-brand em{color:#ff7a1a;font-style:normal}
+.bp-photo{width:100%;max-height:260px;object-fit:cover;border-radius:8px;margin-bottom:14px}
+.bp-nophoto{display:flex;align-items:center;justify-content:center;height:120px;
+  background:#f0f2f5;color:#93a3b3;font-size:13px}
+.bp-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
+.bp-grid div{border:1px solid #e2e6eb;border-radius:7px;padding:7px 10px}
+.bp-grid label{display:block;font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:#93a3b3}
+.bp-grid b{font-family:'IBM Plex Mono';font-size:14px}
+.bp-comps{width:100%;border-collapse:collapse;font-size:12px;margin-bottom:14px}
+.bp-comps th{text-align:left;font-size:10px;letter-spacing:.1em;text-transform:uppercase;
+  color:#93a3b3;border-bottom:2px solid #141922;padding:5px 6px}
+.bp-comps td{padding:6px;border-bottom:1px solid #e2e6eb;font-family:'IBM Plex Mono';font-size:12px}
+.bp-comps td:first-child{font-family:'Barlow';font-weight:600}
+.bp-avg td{font-weight:700;background:#fff4ec}
+.bp-value{border:2px solid #ff7a1a;border-radius:8px;padding:10px 14px;margin-bottom:14px}
+.bp-value label{display:block;font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:#b35314}
+.bp-value b{font-family:'IBM Plex Mono';font-size:20px}
+.bp-value span{display:block;font-size:11px;color:#5d6d7d;margin-top:2px}
+.bp-foot{display:flex;justify-content:space-between;gap:16px;font-size:11px;color:#141922;
+  border-top:1px solid #e2e6eb;padding-top:10px}
+.bp-disc{color:#93a3b3;font-size:9px;max-width:56%;line-height:1.4}
+@media print{
+  body>*{display:none!important}
+  #onepager{display:block!important;position:static;background:#fff;padding:0}
+  #onepager .noprint{display:none!important}
+  #bovpage{border-radius:0;max-width:none;padding:0}
+}
+</style>
+</head>
+<body>
+
+<div id="topbar">
+  <div class="brand">BROKER <em>OS</em></div>
+  <div class="stat" id="stat">—</div>
+  <button class="iconbtn" id="btnBase" title="Toggle satellite" onclick="toggleBasemap()">🌘</button>
+  <button class="iconbtn" id="btnList" title="List view">≡</button>
+  <button class="iconbtn" id="btnRefresh" title="Refresh county data">⟳</button>
+  <button class="iconbtn" id="btnSettings" title="Settings">⚙</button>
+</div>
+
+<div id="chips"></div>
+<div id="map"></div>
+
+<!-- assemblage mode -->
+<div id="asmbar">
+  <span>ASSEMBLAGE&nbsp;<span class="count" id="asmCount">0</span></span>
+  <button id="asmSave">Save</button>
+  <button id="asmCancel">Cancel</button>
+</div>
+
+<!-- drive mode quick-tag bar -->
+<div id="drivebar" style="position:fixed;bottom:0;left:0;right:0;z-index:1260;background:var(--panel);
+  border-top:2px solid var(--signal);padding:10px 12px 20px;display:none">
+  <div id="driveAddr" style="font-family:var(--cond);font-size:17px;font-weight:700;
+    text-transform:uppercase;margin-bottom:8px"></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button class="btn primary" style="min-width:22%" onclick="driveTag('target')">⭐ Target</button>
+    <button class="btn" style="min-width:22%" onclick="driveTag('sign')">🪧 Sign up</button>
+    <button class="btn" style="min-width:22%" onclick="driveTag('vacant')">🕳 Vacant</button>
+    <button class="btn" style="min-width:22%" onclick="driveTag('skip')">✕ Skip</button>
+    <button class="btn" style="min-width:22%" onclick="driveNote()">📝 Note</button>
+    <button class="btn" style="min-width:22%" onclick="openCard(state.driveTarget);hideDriveBar()">Full card</button>
+  </div>
+</div>
+
+<!-- parcel bottom sheet -->
+<div id="sheet"><div class="griptap"><div class="grip"></div></div><div class="body" id="sheetBody"></div></div>
+
+<!-- list view -->
+<div class="overlay" id="listView">
+  <button class="close" onclick="ui.closeList()">✕</button>
+  <h1>Call Sheet</h1>
+  <p class="hint">Top parcels by score, filtered as on the map. Tap to open.</p>
+  <div class="btnrow" style="margin-bottom:12px">
+    <button class="btn primary" id="btnPushCallsheet">Push top 25 to Sheet</button>
+  </div>
+  <div id="listBody"></div>
+</div>
+
+<!-- settings -->
+<div class="overlay" id="settings">
+  <button class="close" onclick="ui.closeSettings()">✕</button>
+  <h1>Settings</h1>
+  <p class="hint">Connect the app to your Google Sheet backend. The Web App URL comes
+  from Apps Script → Deploy. The API key must match the <span class="mono">api_key</span>
+  row in your Config tab.</p>
+  <div class="field"><label>Apps Script Web App URL</label>
+    <input id="cfgUrl" placeholder="https://script.google.com/macros/s/…/exec"></div>
+  <div class="field"><label>API key</label>
+    <input id="cfgKey" placeholder="matches Config tab api_key"></div>
+  <div class="field"><label>Google Places API key (optional — enables tenant lookup)</label>
+    <input id="cfgPlaces" placeholder="optional"></div>
+  <div class="btnrow">
+    <button class="btn primary" id="cfgSave">Save & load</button>
+    <button class="btn" id="cfgClearCache">Clear county cache</button>
+  </div>
+  <p class="hint" id="cfgStatus"></p>
+</div>
+
+<div id="toast"></div>
+<div id="loading"><div class="pulse"></div><div class="msg" id="loadMsg">Loading…</div></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
+<script>
+/* =====================================================================
+   BROKER OS — PROSPECTING FIELD APP
+   Live data: CAGIS parcels + building footprints (Hamilton County, OH)
+   Storage:   Google Sheet via Apps Script web app
+   ===================================================================== */
+
+const CAGIS_PARCELS  = 'https://cagisonline.hamilton-co.org/arcgis/rest/services/HCE/Cadastral/MapServer/0/query';
+const CAGIS_BUILDINGS= 'https://services.arcgis.com/JyZag7oO4NteHGiq/arcgis/rest/services/Open_Data/FeatureServer/0/query';
+const CAGIS_ZONING   = 'https://services.arcgis.com/JyZag7oO4NteHGiq/arcgis/rest/services/Open_Data/FeatureServer/29/query';
+const DISTRICTS = ['SHARONVILLE','SPRINGDALE','EVENDALE','WOODLAWN','GLENDALE','FOREST PARK'];
+const PARCEL_FIELDS = ['PARCELID','OWNNM1','OWNNM2','ADDRNO','ADDRST','ADDRSF','EXLUCODE',
+  'TAXDST_DIS','CLASS','SALDAT','SALAMT','MKTLND','MKTIMP','MKT_TOTAL_VAL','ANNUAL_TAXES',
+  'DELQ_TAXES','FORECL_FLAG','ACREDEED','OWNAD1','OWNAD1A','OWNAD2','OWNADCITY',
+  'OWNADSTATE','OWNADZIP','MLADR1','MLNM1'].join(',');
+
+const state = {
+  parcels: {},          // parcel_id -> merged record (county + sheet edits)
+  layers: {},           // parcel_id -> leaflet layer
+  sheet: null,          // data pulled from Apps Script
+  cfg: JSON.parse(localStorage.getItem('bos_cfg') || '{}'),
+  weights: {},          // scoring weights (Config tab or defaults)
+  filters: { districts: new Set(DISTRICTS), minScore: 0, status: 'all', size: true },
+  asm: { on:false, sel:new Set() },
+  basemap: localStorage.getItem('bos_basemap') || 'sat',
+  current: null
+};
+const DEFAULT_WEIGHTS = { w_owner_occupied:15, w_long_hold:15, w_distress:10,
+  w_use_industrial:20, w_use_commercial:10, w_reach_mail:10, w_reach_person:10,
+  w_size_sweetspot:20, w_size_near:10, sf_min:5000, sf_max:50000 };
+
+/* ------------------------------------------------ tiny utils ---------- */
+const $ = s => document.querySelector(s);
+const fmt$ = n => n==null||isNaN(n) ? '—' : '$'+Math.round(n).toLocaleString();
+const fmtN = n => n==null||isNaN(n) ? '—' : Math.round(n).toLocaleString();
+const esc = s => String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show');
+  clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),2600); }
+function loading(msg){ const l=$('#loading');
+  if(msg===false){l.classList.remove('show');return}
+  $('#loadMsg').textContent=msg; l.classList.add('show'); }
+function normSt(s){ return String(s||'').toUpperCase().replace(/\b(RD|ROAD|DR|DRIVE|AVE|AVENUE|ST|STREET|LN|LANE|CT|COURT|PIKE|PK|BLVD|WAY|SUITE|STE|#).*$/,'').replace(/[^A-Z0-9 ]/g,'').trim(); }
+function epochToDate(ms){ if(!ms) return null; const d=new Date(ms); return isNaN(d)?null:d; }
+
+/* ---------------------------------------------- ArcGIS fetch ----------
+   fetch first; JSONP fallback for endpoints without CORS.               */
+function arcgis(url, params){
+  params = Object.assign({ f:'json' }, params);
+  const qs = new URLSearchParams(params).toString();
+  return fetch(url + '?' + qs).then(r => r.json())
+    .catch(() => new Promise((res, rej) => {
+      const cb = 'agcb' + Math.random().toString(36).slice(2);
+      window[cb] = d => { res(d); delete window[cb]; s.remove(); };
+      const s = document.createElement('script');
+      s.src = url + '?' + qs + '&callback=' + cb;
+      s.onerror = () => rej(new Error('ArcGIS unreachable'));
+      document.body.appendChild(s);
+    }));
+}
+
+/* ------------------------------------------- Apps Script I/O ---------- */
+function api(action, payload){
+  if(!state.cfg.url) { toast('Set the backend URL in Settings'); return Promise.reject('no cfg'); }
+  return fetch(state.cfg.url, {
+    method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
+    body: JSON.stringify(Object.assign({ key: state.cfg.key, action }, payload))
+  }).then(r=>r.json());
+}
+function apiGet(){
+  if(!state.cfg.url) return Promise.resolve(null);
+  return fetch(state.cfg.url + '?key=' + encodeURIComponent(state.cfg.key) + '&action=all')
+    .then(r=>r.json()).catch(()=>null);
+}
+
+/* ------------------------------------------------ data load ----------- */
+async function loadCounty(force){
+  const cached = localStorage.getItem('bos_county_v3');
+  if(cached && !force){ return JSON.parse(cached); }
+  loading('Pulling parcels from CAGIS…');
+  let feats = [];
+  for(const d of DISTRICTS){
+    const res = await arcgis(CAGIS_PARCELS, {
+      where: `TAXDST_DIS LIKE '${d}%' AND CLASS>=300 AND CLASS<=399`,
+      outFields: PARCEL_FIELDS, returnGeometry: true, outSR: 4326
+    });
+    if(res.features) feats = feats.concat(res.features);
+    loading(`Pulling parcels… ${feats.length} so far (${d})`);
+  }
+  loading('Pulling building footprints…');
+  // one buildings query per parcel-set bbox, paginated, centroids only
+  const allCoords = feats.flatMap(f=>f.geometry.rings.flat());
+  const xs=allCoords.map(c=>c[0]), ys=allCoords.map(c=>c[1]);
+  const bbox = { xmin:Math.min(...xs), ymin:Math.min(...ys), xmax:Math.max(...xs), ymax:Math.max(...ys), spatialReference:{wkid:4326} };
+  let bldgs=[], offset=0, page=2000, more=true;
+  while(more){
+    const res = await arcgis(CAGIS_BUILDINGS, {
+      geometry: JSON.stringify(bbox), geometryType:'esriGeometryEnvelope', inSR:4326,
+      spatialRel:'esriSpatialRelIntersects', outFields:'OBJECTID,SHAPE__Area,HEIGHT_IN_FEET',
+      returnGeometry:false, returnCentroid:true, outSR:4326,
+      resultOffset:offset, resultRecordCount:page
+    });
+    const f = res.features||[];
+    bldgs = bldgs.concat(f);
+    more = res.exceededTransferLimit && f.length>0;
+    offset += page;
+    loading(`Building footprints… ${bldgs.length}`);
+  }
+  // assign buildings to parcels
+  loading('Computing building SF…');
+  const county = feats.map(f=>{
+    const a=f.attributes;
+    const poly = turf.polygon(f.geometry.rings);
+    const centroid = turf.centroid(poly).geometry.coordinates;
+    const lat = centroid[1];
+    const corr = Math.pow(Math.cos(lat*Math.PI/180),2) * 10.7639; // WebMercator m² → true SF
+    let sf=0, mainSF=0; const myBldgs=[];
+    for(const b of bldgs){
+      const c=b.centroid; if(!c) continue;
+      if(c.x<Math.min(...f.geometry.rings[0].map(p=>p[0])) || c.x>Math.max(...f.geometry.rings[0].map(p=>p[0]))) continue;
+      if(turf.booleanPointInPolygon([c.x,c.y], poly)){
+        const s=(b.attributes.SHAPE__Area||0)*corr;
+        if(s>=1200){ sf+=s; mainSF=Math.max(mainSF,s);
+          const h=b.attributes.HEIGHT_IN_FEET;
+          myBldgs.push({ id:'B'+b.attributes.OBJECTID, sf:Math.round(s),
+            height:(h&&h>0)?Math.round(h):null }); }
+      }
+    }
+    myBldgs.sort((a,b)=>b.sf-a.sf);
+    return {
+      parcel_id:a.PARCELID,
+      address:[a.ADDRNO,a.ADDRST,a.ADDRSF].filter(Boolean).join(' ').trim(),
+      district:a.TAXDST_DIS, use_code:a.EXLUCODE, class_code:a.CLASS,
+      owner_name:a.OWNNM1||'', owner_name2:a.OWNNM2||'',
+      mail_address:a.OWNAD1||a.MLADR1||'', mail_city:a.OWNADCITY||'',
+      mail_state:a.OWNADSTATE||'', mail_zip:a.OWNADZIP||'',
+      sale_date:(function(){const d=epochToDate(a.SALDAT);return d?d.toISOString().slice(0,10):'';})(),
+      sale_epoch:a.SALDAT||null, sale_amount:a.SALAMT||null,
+      mkt_land:a.MKTLND, mkt_improvement:a.MKTIMP, mkt_total:a.MKT_TOTAL_VAL,
+      annual_taxes:a.ANNUAL_TAXES, delinquent_taxes:a.DELQ_TAXES||0,
+      foreclosure_flag:a.FORECL_FLAG||'', acres:a.ACREDEED,
+      computed_sf:Math.round(sf), main_building_sf:Math.round(mainSF), buildings:myBldgs,
+      lat:+lat.toFixed(6), lng:+centroid[0].toFixed(6),
+      geometry:f.geometry.rings
+    };
+  });
+  localStorage.setItem('bos_county_v3', JSON.stringify(county));
+  return county;
+}
+
+async function loadAll(forceCounty){
+  loading('Syncing with your Sheet…');
+  const [county, sheet] = await Promise.all([loadCounty(forceCounty), apiGet()]);
+  state.sheet = sheet || {Properties:[],Contacts:[],Comps:[],Portfolios:[],Assemblages:[],Photos:[],Config:{}};
+  state.weights = Object.assign({}, DEFAULT_WEIGHTS);
+  for(const k in state.weights) if(state.sheet.Config && state.sheet.Config[k]!=null && state.sheet.Config[k]!=='')
+    state.weights[k] = +state.sheet.Config[k];
+  // merge: county base, sheet edits win on user fields
+  const edits = {}; (state.sheet.Properties||[]).forEach(r=>edits[r.parcel_id]=r);
+  state.parcels = {};
+  county.forEach(c=>{
+    const e = edits[c.parcel_id]||{};
+    const rec = Object.assign({}, c);
+    ['status','disposition','phone','email','website','principal_name','tenants',
+     'notes','verified_sf','photo_links','year_built','zoning','zone_description',
+     'zone_jurisdiction'].forEach(k=>{ if(e[k]!==undefined&&e[k]!=='') rec[k]=e[k]; });
+    // overlay building edits from Sheet
+    const bEdits={}; (state.sheet.Buildings||[]).forEach(b=>bEdits[b.building_id]=b);
+    (rec.buildings||[]).forEach(b=>{ const be=bEdits[b.id];
+      if(be){ if(be.verified_sf) b.verified_sf=+be.verified_sf;
+              if(be.label) b.label=be.label; if(be.notes) b.notes=be.notes; } });
+    rec.score_parts = scoreParcel(rec);
+    rec.score = rec.score_parts.total;
+    state.parcels[rec.parcel_id]=rec;
+  });
+  renderChips();
+  try{ renderMap(); }catch(e){ console.error('map init',e); toast('Map failed to load — pull down to retry. Data + list view still work.'); }
+  updateStat();
+  loading(false);
+  if(!sheet && state.cfg.url) toast('Sheet unreachable — showing county data only');
+}
+
+/* ------------------------------------------------ scoring ------------- */
+const INSTITUTION_RX=/CHURCH|BAPTIST|CHRISTIAN|MINISTR|CEMETERY|TEMPLE|CHAPEL|CONGREGATION|WORSHIP|CATHOLIC|LUTHERAN|METHODIST|PRESBYTERIAN|SYNAGOGUE|MOSQUE|ARCHBISHOP|DIOCESE|GOSPEL|APOSTOLIC|PENTECOSTAL|MISSIONARY|ASSEMBLY OF|TABERNACLE|IGLESIA|EVANGEL|BIBLE\b|LIVING WORD|DE VIDA|FELLOWSHIP|PARISH|CITY OF|VILLAGE OF|COUNTY OF|HAMILTON COUNTY|TOWNSHIP|BOARD OF EDUC|STATE OF OHIO|SCHOOL|LODGE\b|VFW|AMERICAN LEGION|FOUNDATION|SOCIETY\b|SALVATION ARMY|YMCA|GOODWILL|AUTHORITY\b|PORT OF|BAPS\b/;
+function scoreParcel(p){
+  const w=state.weights, parts=[]; let total=0;
+  const add=(pts,label)=>{ if(pts>0){parts.push([label,pts]); total+=pts;} };
+
+  // institution / tax-exempt kill switch: not a prospect
+  const nm0=((p.owner_name||'')+' '+(p.owner_name2||'')).toUpperCase();
+  const v0=+p.mkt_total||0, tx0=+p.annual_taxes||0;
+  const exemptRate = v0>50000 && (tx0/v0) < 0.004;
+  if(INSTITUTION_RX.test(nm0) || exemptRate){
+    p.exempt='Y'; p.owner_occupied='N';
+    return { total:0, parts:[['Institutional / tax-exempt — not a prospect',0]] };
+  }
+  p.exempt='N';
+
+  // motivation
+  const situs=normSt(p.address), mail=normSt(p.mail_address);
+  const occ = situs && mail && (mail.includes(situs)||situs.includes(mail));
+  p.owner_occupied = occ ? 'Y':'N';
+  p.absentee = occ ? 'N' : (p.mail_state && p.mail_state!=='OH' ? 'Y' : 'local');
+  if(occ) add(w.w_owner_occupied,'Owner-occupied');
+  const yrs = p.sale_epoch ? (Date.now()-p.sale_epoch)/3.15e10 : null;
+  p.hold_years = yrs?Math.round(yrs):null;
+  if(yrs && yrs>=15) add(w.w_long_hold, `Held ${Math.round(yrs)} yrs`);
+  if((+p.delinquent_taxes>0) || (p.foreclosure_flag&&p.foreclosure_flag!=='N'&&p.foreclosure_flag!==' '))
+    add(w.w_distress,'Tax delinquency / distress');
+
+  // fit
+  const cls=+p.class_code||0;
+  if(cls>=310&&cls<=399) add(w.w_use_industrial,'Industrial use ('+cls+')');
+  else if(cls===300||(cls>=301&&cls<310)) add(Math.round(w.w_use_industrial/2),'Vacant industrial land');
+  else if(cls>=400&&cls<=499) add(w.w_use_commercial,'Commercial use');
+
+  // reachability
+  if(p.mail_address && p.mail_city) add(w.w_reach_mail,'Mailing address on file');
+  const nm=(p.owner_name||'').toUpperCase();
+  if(nm && !/LLC|INC|LTD|CORP|LP\b|TRUST|COMPANY|PROPERTIES|HOLDINGS|PARTNERS/.test(nm))
+    add(w.w_reach_person,'Individual owner');
+
+  // fee potential
+  const v=+p.mkt_total||0;
+  if(v>=400000&&v<=3000000) add(w.w_size_sweetspot,'Value in $400K–$3M lane');
+  else if((v>=150000&&v<400000)||(v>3000000&&v<=6000000)) add(w.w_size_near,'Value near target lane');
+
+  return { total: Math.min(100,total), parts };
+}
+
+/* ------------------------------------------------ map ----------------- */
+let map;
+function scoreColor(s){
+  // steel blue (cold) → safety orange (hot)
+  const t=Math.max(0,Math.min(1,s/85));
+  const a=[79,143,192], b=[255,122,26];
+  const c=a.map((v,i)=>Math.round(v+(b[i]-v)*t));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+function passesFilters(p){
+  if(!state.filters.districts.has((p.district||'').split('-')[0].trim()) &&
+     ![...state.filters.districts].some(d=>(p.district||'').startsWith(d))) return false;
+  if(p.score < state.filters.minScore) return false;
+  if(state.filters.status!=='all' && (p.status||'new')!==state.filters.status) return false;
+  if(state.filters.size){
+    const sf = +p.verified_sf || p.main_building_sf || 0;
+    if(sf && (sf < state.weights.sf_min || sf > state.weights.sf_max)) return false;
+  }
+  return true;
+}
+function renderMap(){
+  if(typeof L==='undefined'){ updateStat(); return; }
+  if(!map){
+    map = L.map('map',{zoomControl:false}).setView([39.28,-84.45],13);
+    window._baseDark = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+      {attribution:'© OSM © CARTO', maxZoom:19});
+    window._baseSat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      {attribution:'© Esri, Maxar, Earthstar Geographics', maxZoom:19});
+    (state.basemap==='sat'? _baseSat : _baseDark).addTo(map);
+    L.control.zoom({position:'bottomright'}).addTo(map);
+    map.on('click', ()=>{ if(!measure.on && !state.asm.on){ closeSheet(); if(state.drive) hideDriveBar(); } });
+  }
+  Object.values(state.layers).forEach(l=>map.removeLayer(l));
+  state.layers={};
+  const shown=[];
+  Object.values(state.parcels).forEach(p=>{
+    if(!passesFilters(p)) return;
+    shown.push(p);
+    const sel = state.asm.sel.has(p.parcel_id);
+    const tag = p.disposition||'';
+    const tagStyle = tag==='target' ? {color:'#ffffff', weight:3.5}
+      : tag==='sign'   ? {color:'#e0b13f', weight:3}
+      : tag==='vacant' ? {color:'#4f8fc0', weight:3}
+      : tag==='skip'   ? {color:'#5d6d7d', weight:1, fade:true}
+      : null;
+    const baseFill = p.status==='closed'?.06:(state.basemap==='sat'?.16:.42);
+    const layer = L.polygon(p.geometry.map(r=>r.map(c=>[c[1],c[0]])), {
+      color: sel? '#fff' : (tagStyle? tagStyle.color : scoreColor(p.score)),
+      weight: sel?3:(tagStyle? tagStyle.weight : 1.5),
+      dashArray: tag==='target'? null : (tagStyle&&tag!=='skip'? '6 4' : null),
+      fillColor: scoreColor(p.score),
+      fillOpacity: tagStyle&&tagStyle.fade? .04 : baseFill
+    }).addTo(map);
+    layer.bindTooltip(`${p.score} · ${esc(p.address)}`,{className:'score-tip',direction:'top'});
+    layer.on('click',(e)=>{
+      L.DomEvent.stopPropagation(e);
+      if(measure.on){ measure._click(e); return; }
+      if(state.drive){ showDriveBar(p.parcel_id); return; }
+      state.asm.on ? asm.toggle(p.parcel_id) : openCard(p.parcel_id);
+    });
+    state.layers[p.parcel_id]=layer;
+  });
+  if(shown.length && !map._fitted){
+    map.fitBounds(L.featureGroup(Object.values(state.layers)).getBounds().pad(.06));
+    map._fitted=true;
+  }
+  updateStat();
+}
+function updateStat(){
+  const all=Object.values(state.parcels), shown=all.filter(passesFilters);
+  const hot=shown.filter(p=>p.score>=70).length;
+  $('#stat').innerHTML=`${shown.length}/${all.length} parcels<br>${hot} hot (70+)`;
+}
+
+function toggleBasemap(){
+  state.basemap = state.basemap==='sat' ? 'dark' : 'sat';
+  localStorage.setItem('bos_basemap', state.basemap);
+  if(typeof map!=='undefined' && map){
+    map.removeLayer(state.basemap==='sat'? _baseDark : _baseSat);
+    (state.basemap==='sat'? _baseSat : _baseDark).addTo(map);
+    renderMap();
+  }
+  $('#btnBase').textContent = state.basemap==='sat' ? '🌘' : '🛰';
+}
+
+/* ------------------------------------------------ chips --------------- */
+function renderChips(){
+  const c=$('#chips'); c.innerHTML='';
+  const mk=(label,on,fn)=>{ const b=document.createElement('button');
+    b.className='chip'+(on?' on':''); b.textContent=label; b.onclick=fn; c.appendChild(b); };
+  DISTRICTS.forEach(d=> mk(d, state.filters.districts.has(d), ()=>{
+    state.filters.districts.has(d)?state.filters.districts.delete(d):state.filters.districts.add(d);
+    renderChips(); renderMap(); }));
+  mk('Score 70+', state.filters.minScore===70, ()=>{
+    state.filters.minScore = state.filters.minScore===70?0:70; renderChips(); renderMap(); });
+  mk(`SF ${fmtN(state.weights.sf_min)}–${fmtN(state.weights.sf_max)}`, state.filters.size, ()=>{
+    state.filters.size=!state.filters.size; renderChips(); renderMap(); });
+  mk('Hide closed', state.filters.status==='all'?false:true, ()=>{
+    state.filters.status = state.filters.status==='all'?'new':'all'; renderChips(); renderMap(); });
+  mk('＋ Assemblage', state.asm.on, ()=> asm.start());
+  mk('📏 Measure', typeof measure!=='undefined'&&measure.on, ()=> measure.toggle());
+  mk('🚗 Drive', state.drive, ()=>{ state.drive=!state.drive;
+    if(state.drive){ state.asm.on&&asm.cancel(); measure.on&&measure.stop();
+      toast('Drive mode — tap a parcel to tag it (passenger duty!)'); }
+    else hideDriveBar();
+    renderChips(); });
+}
+
+function closeSheet(){ $('#sheet').classList.remove('open'); }
+function hideDriveBar(){ $('#drivebar').style.display='none'; state.driveTarget=null; }
+function showDriveBar(pid){
+  state.driveTarget=pid;
+  const p=state.parcels[pid];
+  $('#driveAddr').textContent=(p.address||pid)+(p.disposition?' · '+p.disposition.toUpperCase():'');
+  $('#drivebar').style.display='block';
+}
+async function driveTag(tag){
+  const pid=state.driveTarget; if(!pid) return;
+  const p=state.parcels[pid];
+  p.disposition=tag;
+  if(tag==='target' && (p.status==='new'||!p.status)) p.status='researched';
+  renderMap(); showDriveBar(pid);
+  try{
+    await api('upsert_parcel',{record:tools.record(p)});
+    await api('log_activity',{record:{type:'drive-by',parcel_id:pid,
+      contact:p.owner_name,outcome:tag,notes:''}});
+    toast('Tagged: '+tag);
+  }catch(e){ toast('Saved locally — Sheet sync failed'); }
+}
+async function driveNote(){
+  const pid=state.driveTarget; if(!pid) return;
+  const p=state.parcels[pid];
+  const n=prompt('Quick note for '+p.address+':'); if(!n) return;
+  p.notes=(p.notes? p.notes+'\n':'')+'[drive] '+n;
+  try{ await api('upsert_parcel',{record:tools.record(p)}); toast('Note saved'); }
+  catch(e){ toast('Save failed'); }
+}
+
+/* ------------------------------------------------ parcel card --------- */
+function openCard(pid){
+  const p=state.parcels[pid]; if(!p) return;
+  state.current=pid;
+  const audUrl=`https://wedge1.hcauditor.org/view/re/${pid}/2025/summary`;
+  const gq = encodeURIComponent(`${p.owner_name} ${p.mail_city||''} Ohio`);
+  const sosq = encodeURIComponent(p.owner_name);
+  const mapsq = encodeURIComponent(p.address+', OH');
+  const sf = +p.verified_sf || p.main_building_sf;
+  const body=$('#sheetBody');
+  body.innerHTML=`
+  <button onclick="closeSheet()" style="position:absolute;top:10px;right:12px;z-index:5;
+    background:var(--panel2);border:1px solid var(--line);color:var(--text);
+    border-radius:8px;width:34px;height:34px;font-size:15px">✕</button>
+  <div class="card-head" style="padding-right:40px">
+    <div><h2>${esc(p.address)||'(no address)'}</h2>
+      <div class="pid">${esc(pid)} · ${esc(p.district)}</div></div>
+    <div class="scorebox"><b style="color:${scoreColor(p.score)}">${p.score}</b><span>score</span></div>
+  </div>
+  <div class="flags">
+    ${p.owner_occupied==='Y'?'<span class="flag hot">Owner-occupied</span>':''}
+    ${p.absentee==='Y'?'<span class="flag">Out-of-state owner</span>':''}
+    ${p.hold_years>=15?`<span class="flag hot">${p.hold_years}-yr hold</span>`:''}
+    ${(+p.delinquent_taxes>0)?'<span class="flag bad">Tax delinquent</span>':''}
+    ${(+p.class_code>=310&&+p.class_code<=399)?`<span class="flag ok">Industrial ${esc(p.class_code)}</span>`:`<span class="flag">${esc(p.use_code)} ${esc(p.class_code||'')}</span>`}
+    ${p.exempt==='Y'?'<span class="flag bad">Exempt / institution</span>':''}
+    ${p.status?`<span class="flag">${esc(p.status)}</span>`:''}
+  </div>
+  <div class="grid">
+    <div class="cell wide"><label>Owner of record</label><b>${esc(p.owner_name)}${p.owner_name2?' / '+esc(p.owner_name2):''}</b></div>
+    <div class="cell wide"><label>Owner mailing</label><b>${esc([p.mail_address,p.mail_city,p.mail_state,p.mail_zip].filter(Boolean).join(', '))||'—'}</b></div>
+    <div class="cell"><label>Building SF ${p.verified_sf?'(verified)':'(computed)'}</label><b>${fmtN(sf)}</b></div>
+    <div class="cell"><label>Acres</label><b>${p.acres??'—'}</b></div>
+    <div class="cell"><label>Market value</label><b>${fmt$(p.mkt_total)}</b></div>
+    <div class="cell"><label>Improvements</label><b>${fmt$(p.mkt_improvement)}</b></div>
+    <div class="cell"><label>Last sale</label><b>${esc(p.sale_date)||'—'}</b></div>
+    <div class="cell"><label>Sale amount</label><b>${fmt$(p.sale_amount)}</b></div>
+    <div class="cell"><label>Annual taxes</label><b>${fmt$(p.annual_taxes)}</b></div>
+    <div class="cell"><label>Delinquent</label><b>${fmt$(p.delinquent_taxes)}</b></div>
+  </div>
+  <div class="bd">${p.score_parts.parts.map(x=>`<b>+${x[1]}</b> ${esc(x[0])}`).join('<br>')||'No score signals'}</div>
+
+  <div class="sec">Zoning</div>
+  <div class="row2">
+    <div class="field"><label>Zone code <span id="zsrc" style="color:var(--faint)">${p.zone_jurisdiction?'· '+esc(p.zone_jurisdiction)+' (county layer)':''}</span></label>
+      <input id="f_zone" value="${esc(p.zoning||'')}" placeholder="${p._zoneChecked?'not in county layer — check city map':'looking up…'}"></div>
+    <div class="field"><label>&nbsp;</label>
+      <a class="btn small" style="display:block;text-align:center;text-decoration:none;color:var(--steel)"
+         href="https://www.google.com/search?q=${encodeURIComponent(((p.district||'').split('-')[0])+' Ohio zoning map')}"
+         target="_blank">City zoning map</a></div>
+  </div>
+  ${p.zone_description?`<p class="hint" style="margin-top:-4px">${esc(p.zone_description)}</p>`:''}
+
+  <div class="sec">Buildings on parcel</div>
+  <div id="bldgList">${(p.buildings&&p.buildings.length)? p.buildings.map((b,i)=>`
+    <div class="list-item">
+      <div class="row2" style="align-items:end">
+        <div class="field" style="margin:0"><label>${esc(b.label||('Building '+(i+1)))} — footprint ${fmtN(b.sf)} SF${b.height?' · '+b.height+' ft tall':''}</label>
+          <input class="b_sf" data-bid="${b.id}" inputmode="numeric" value="${esc(b.verified_sf||'')}" placeholder="verified SF (blank = ${fmtN(b.sf)})"></div>
+        <div class="field" style="margin:0"><label>Label</label>
+          <input class="b_lb" data-bid="${b.id}" value="${esc(b.label||'')}" placeholder="e.g. Main warehouse"></div>
+      </div>
+    </div>`).join('') : '<p class="hint">No footprints ≥1,200 SF detected on this parcel — vacant land, yard, or small structures only.</p>'}
+  </div>
+  ${(p.buildings&&p.buildings.length)?'<div class="btnrow"><button class="btn" onclick="tools.saveBuildings()">Save buildings</button></div>':''}
+
+  <div class="sec">Research</div>
+  <div class="linkrow">
+    <a href="${audUrl}" target="_blank">Auditor</a>
+    <a href="https://businesssearch.ohiosos.gov" target="_blank">OH SOS</a>\n    <a href="https://opencorporates.com/companies/us_oh?q=${sosq}" target="_blank">OpenCorp</a>
+    <a href="https://www.google.com/search?q=${gq}" target="_blank">Google</a>
+    <a href="https://www.google.com/maps/search/${mapsq}" target="_blank">Who's here?</a>
+  </div>
+  <div class="btnrow">
+    <button class="btn" onclick="tools.sameOwner()">Same-owner parcels</button>
+    <button class="btn" onclick="tools.comps()">Pull comps</button>
+  </div>
+  <div id="toolOut"></div>
+
+  <div class="sec">My data</div>
+  <div class="row2">
+    <div class="field"><label>Status</label>
+      <select id="f_status">${['new','researched','contacted','meeting','client','closed','dead']
+        .map(s=>`<option ${p.status===s?'selected':''}>${s}</option>`).join('')}</select></div>
+    <div class="field"><label>Verified building SF</label>
+      <input id="f_vsf" inputmode="numeric" value="${esc(p.verified_sf||'')}" placeholder="${fmtN(p.main_building_sf)}"></div>
+  </div>
+  <div class="row2">
+    <div class="field"><label>Phone</label><input id="f_phone" inputmode="tel" value="${esc(p.phone||'')}"></div>
+    <div class="field"><label>Email</label><input id="f_email" inputmode="email" value="${esc(p.email||'')}"></div>
+  </div>
+  <div class="row2">
+    <div class="field"><label>Website</label><input id="f_web" value="${esc(p.website||'')}"></div>
+    <div class="field"><label>Principal / decision-maker</label><input id="f_prin" value="${esc(p.principal_name||'')}"></div>
+  </div>
+  <div class="field"><label>Tenants in building</label><input id="f_ten" value="${esc(p.tenants||'')}" placeholder="Business names, comma-separated"></div>
+  <div class="field"><label>Notes</label><textarea id="f_notes" rows="3">${esc(p.notes||'')}</textarea></div>
+  ${p.photo_links?`<div class="field"><label>Photos</label>${String(p.photo_links).split('\n').map(u=>`<a href="${esc(u)}" target="_blank" style="color:var(--steel);font-size:13px;display:block">${esc(u)}</a>`).join('')}</div>`:''}
+  <div class="btnrow">
+    <button class="btn primary" onclick="tools.saveParcel()">Save to Sheet</button>
+    <button class="btn" onclick="tools.logDial()">Log dial</button>
+    <label class="btn" style="text-align:center">
+      Photo <input type="file" accept="image/*" capture="environment" style="display:none" onchange="tools.photo(this)"></label>
+  </div>`;
+  $('#sheet').classList.add('open');
+  if(!p.zoning && !p._zoneChecked) tools.zoning(pid);
+}
+(function(){
+  const sheet=$('#sheet'), grip=sheet.querySelector('.griptap');
+  grip.onclick=closeSheet;
+  let y0=null;
+  grip.addEventListener('touchstart',e=>{ y0=e.touches[0].clientY;
+    sheet.style.transition='none'; },{passive:true});
+  grip.addEventListener('touchmove',e=>{ if(y0==null) return;
+    const dy=Math.max(0,e.touches[0].clientY-y0);
+    sheet.style.transform='translateY('+dy+'px)'; },{passive:true});
+  grip.addEventListener('touchend',e=>{
+    const dy=(e.changedTouches[0].clientY-(y0??0));
+    sheet.style.transition=''; sheet.style.transform='';
+    if(dy>70) closeSheet();
+    y0=null; },{passive:true});
+})();
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'){$('#sheet').classList.remove('open');
+  $('#listView').classList.remove('open'); $('#settings').classList.remove('open');} });
+
+/* ------------------------------------------------ tools --------------- */
+const tools = {
+  collect(){
+    const p=state.parcels[state.current];
+    p.status=$('#f_status').value; p.verified_sf=$('#f_vsf').value;
+    p.phone=$('#f_phone').value; p.email=$('#f_email').value;
+    p.website=$('#f_web').value; p.principal_name=$('#f_prin').value;
+    p.tenants=$('#f_ten').value; p.notes=$('#f_notes').value;
+    const z=$('#f_zone'); if(z) p.zoning=z.value;
+    return p;
+  },
+  record(p){
+    const r={}; ['parcel_id','address','district','use_code','owner_name','owner_name2',
+      'mail_address','mail_city','mail_state','mail_zip','absentee','owner_occupied',
+      'sale_date','sale_amount','mkt_land','mkt_improvement','mkt_total','annual_taxes',
+      'delinquent_taxes','foreclosure_flag','acres','class_code','computed_sf','verified_sf','zoning','zone_description','zone_jurisdiction','score',
+      'status','disposition','phone','email','website','principal_name','tenants','notes',
+      'lat','lng'].forEach(k=>r[k]=p[k]??'');
+    r.score_detail = p.score_parts.parts.map(x=>`${x[0]} +${x[1]}`).join('; ');
+    r.auditor_url = `https://wedge1.hcauditor.org/view/re/${p.parcel_id}/2025/summary`;
+    r.updated_by='field-app';
+    return r;
+  },
+  async saveParcel(){
+    const p=this.collect();
+    p.score_parts=scoreParcel(p); p.score=p.score_parts.total;
+    loading('Saving…');
+    try{ const res=await api('upsert_parcel',{record:this.record(p)});
+      // parcel save also persists its building records (county-computed + your edits)
+      if(p.buildings&&p.buildings.length){
+        await api('bulk_upsert',{tab:'Buildings',keyField:'building_id',
+          records:p.buildings.map(b=>({building_id:b.id,parcel_id:p.parcel_id,
+            address:p.address,footprint_sf:b.sf,verified_sf:b.verified_sf||'',
+            height_ft:b.height||'',label:b.label||'',notes:b.notes||''}))});
+      }
+      loading(false); toast(res.error?('Error: '+res.error):'Saved · '+res.action);
+      renderMap();
+    }catch(e){ loading(false); toast('Save failed — check Settings'); }
+  },
+  async logDial(){
+    const p=this.collect();
+    const outcome=prompt('Outcome? (no-answer / vm / connected / meeting / bad-number)','connected');
+    if(outcome==null) return;
+    try{ await api('log_activity',{record:{type:'dial',parcel_id:p.parcel_id,
+        contact:p.owner_name,outcome,notes:''}});
+      toast('Dial logged'); }catch(e){ toast('Log failed'); }
+  },
+  photo(input){
+    const file=input.files[0]; if(!file) return;
+    loading('Uploading photo…');
+    const rd=new FileReader();
+    rd.onload=async ()=>{
+      const b64=rd.result.split(',')[1];
+      try{ const res=await api('save_photo',{parcel_id:state.current,
+          caption:'', base64:b64, mime:file.type});
+        loading(false);
+        if(res.url){ const p=state.parcels[state.current];
+          p.photo_links=(p.photo_links?p.photo_links+'\n':'')+res.url;
+          toast('Photo saved to Drive'); openCard(state.current);
+        } else toast('Upload error');
+      }catch(e){ loading(false); toast('Upload failed'); }
+    };
+    rd.readAsDataURL(file);
+  },
+  async zoning(pid){
+    const p=state.parcels[pid];
+    try{
+      const res=await arcgis(CAGIS_ZONING,{
+        geometry:JSON.stringify({x:p.lng,y:p.lat,spatialReference:{wkid:4326}}),
+        geometryType:'esriGeometryPoint', inSR:4326,
+        spatialRel:'esriSpatialRelIntersects',
+        outFields:'ZONING,ZONE_DESCRIPTION,JURISDICTION', returnGeometry:false});
+      p._zoneChecked=true;
+      const f=(res.features||[])[0];
+      if(f){ p.zoning=f.attributes.ZONING||'';
+        p.zone_description=f.attributes.ZONE_DESCRIPTION||'';
+        p.zone_jurisdiction=f.attributes.JURISDICTION||''; }
+      if(state.current===pid){ const el=$('#f_zone');
+        if(el && !el.value && p.zoning){ el.value=p.zoning;
+          $('#zsrc').textContent='· '+p.zone_jurisdiction+' (county layer)'; }
+        else if(el && !p.zoning) el.placeholder='not in county layer — check city map'; }
+    }catch(e){ p._zoneChecked=true; }
+  },
+  async saveBuildings(){
+    const p=state.parcels[state.current];
+    document.querySelectorAll('.b_sf').forEach(el=>{
+      const b=(p.buildings||[]).find(x=>x.id===el.dataset.bid);
+      if(b) b.verified_sf=el.value? +el.value : null; });
+    document.querySelectorAll('.b_lb').forEach(el=>{
+      const b=(p.buildings||[]).find(x=>x.id===el.dataset.bid);
+      if(b) b.label=el.value; });
+    const records=(p.buildings||[]).map(b=>({ building_id:b.id, parcel_id:p.parcel_id,
+      address:p.address, footprint_sf:b.sf, verified_sf:b.verified_sf||'',
+      height_ft:b.height||'', label:b.label||'', notes:b.notes||'' }));
+    loading('Saving buildings…');
+    try{ await api('bulk_upsert',{tab:'Buildings',keyField:'building_id',records});
+      loading(false); toast('Buildings saved ('+records.length+')');
+    }catch(e){ loading(false); toast('Save failed'); }
+  },
+  async sameOwner(){
+    const p=state.parcels[state.current];
+    loading('Searching county for this owner…');
+    const nm=(p.owner_name||'').replace(/'/g,"''");
+    const ml=(p.mail_address||'').replace(/'/g,"''");
+    const where = ml
+      ? `OWNNM1='${nm}' OR OWNAD1='${ml}'`
+      : `OWNNM1='${nm}'`;
+    try{
+      const res=await arcgis(CAGIS_PARCELS,{where,
+        outFields:'PARCELID,OWNNM1,ADDRNO,ADDRST,MKT_TOTAL_VAL,ACREDEED,EXLUCODE,TAXDST_DIS',
+        returnGeometry:false, resultRecordCount:200});
+      loading(false);
+      const rows=(res.features||[]).map(f=>f.attributes);
+      const tv=rows.reduce((s,r)=>s+(+r.MKT_TOTAL_VAL||0),0);
+      const ta=rows.reduce((s,r)=>s+(+r.ACREDEED||0),0);
+      $('#toolOut').innerHTML=`
+        <div class="sec">Portfolio — ${rows.length} parcels · ${fmt$(tv)} · ${ta.toFixed(1)} ac</div>
+        ${rows.map(r=>`<div class="list-item"><b>${esc(r.PARCELID)}</b> · ${esc([r.ADDRNO,r.ADDRST].filter(Boolean).join(' '))}
+          <div class="sub">${esc(r.TAXDST_DIS)} · ${esc(r.EXLUCODE)} · ${fmt$(r.MKT_TOTAL_VAL)}</div></div>`).join('')}
+        <button class="btn primary" onclick='tools.savePortfolio(${JSON.stringify(JSON.stringify({
+          owner_key:(p.owner_name||"")+"|"+(p.mail_address||""), owner_name:p.owner_name,
+          mail_address:p.mail_address}))})'>Save portfolio to Sheet</button>`;
+      $('#toolOut')._rows=rows;
+    }catch(e){ loading(false); toast('County query failed'); }
+  },
+  async savePortfolio(metaJson){
+    const meta=JSON.parse(metaJson), rows=$('#toolOut')._rows||[];
+    const rec=Object.assign(meta,{
+      parcel_ids: rows.map(r=>r.PARCELID).join(', '),
+      parcel_count: rows.length,
+      total_mkt_value: rows.reduce((s,r)=>s+(+r.MKT_TOTAL_VAL||0),0),
+      total_acres: +rows.reduce((s,r)=>s+(+r.ACREDEED||0),0).toFixed(2),
+      notes:''});
+    try{ await api('save_portfolio',{record:rec}); toast('Portfolio saved'); }
+    catch(e){ toast('Save failed'); }
+  },
+  async comps(){
+    const p=state.parcels[state.current];
+    loading('Pulling recorded sales near this parcel…');
+    const R=0.035; // ~2.4 mi in degrees lon at this latitude
+    const env={xmin:p.lng-R,ymin:p.lat-R*0.78,xmax:p.lng+R,ymax:p.lat+R*0.78,spatialReference:{wkid:4326}};
+    const since=new Date(Date.now()-5*365.25*864e5).toISOString().slice(0,10);
+    try{
+      const res=await arcgis(CAGIS_PARCELS,{
+        geometry:JSON.stringify(env), geometryType:'esriGeometryEnvelope', inSR:4326,
+        spatialRel:'esriSpatialRelIntersects',
+        where:`CLASS>=300 AND CLASS<=399 AND SALAMT>50000 AND SALDAT>=DATE '${since}'`,
+        outFields:'PARCELID,ADDRNO,ADDRST,SALDAT,SALAMT,ACREDEED,MKT_TOTAL_VAL',
+        returnGeometry:true, outSR:4326, resultRecordCount:200});
+      loading(false);
+      let rows=(res.features||[]).map(f=>{
+        const a=f.attributes;
+        let c={};
+        try{ const cc=turf.centroid(turf.polygon(f.geometry.rings)).geometry.coordinates;
+          c={x:cc[0],y:cc[1]}; }catch(e){}
+        const dist=c.x?turf.distance([p.lng,p.lat],[c.x,c.y],{units:'miles'}):null;
+        const mine=Object.values(state.parcels).find(q=>q.parcel_id===a.PARCELID);
+        const sf=mine? (+mine.verified_sf||mine.main_building_sf) : null;
+        const iso=epochToDate(a.SALDAT); return {pid:a.PARCELID,addr:[a.ADDRNO,a.ADDRST].filter(Boolean).join(' '),
+          date:iso?iso.toISOString().slice(0,10):null, amt:a.SALAMT, ac:a.ACREDEED, sf,
+          psf: sf? a.SALAMT/sf : null, pac: a.ACREDEED? a.SALAMT/a.ACREDEED : null,
+          dist: dist!=null? +dist.toFixed(1):null };
+      }).filter(r=>r.pid!==p.parcel_id);
+      // blend user comps within radius
+      (state.sheet.Comps||[]).forEach(k=>{
+        if(k.lat&&k.lng){
+          const d=turf.distance([p.lng,p.lat],[+k.lng,+k.lat],{units:'miles'});
+          if(d<=3) rows.push({pid:k.parcel_id||'my-comp',addr:k.address+' ★',
+            date:k.sale_date?String(k.sale_date).slice(0,10):null, amt:+k.sale_amount,
+            ac:+k.acres||null, sf:+k.building_sf||null,
+            psf:+k.price_per_sf|| (k.building_sf? k.sale_amount/k.building_sf:null),
+            pac:null, dist:+d.toFixed(1)});
+        }});
+      rows.sort((a,b)=>(a.dist??9)-(b.dist??9));
+      rows=rows.slice(0,15);
+      state.compRows=rows; state.compSel=new Set();
+      $('#toolOut').innerHTML=`
+        <div class="sec">Comps — recorded industrial sales ≤5 yrs (★ = my comps)</div>
+        <p class="hint" style="margin-top:-2px">Tap comps to select for the BOV — 3 to 5.</p>
+        ${rows.length? rows.map((r,i)=>`<div class="list-item comp-row" data-i="${i}"
+          onclick="tools.toggleComp(${i})" style="cursor:pointer">
+          <b>${fmt$(r.amt)}</b> · ${esc(r.addr)}
+          <div class="sub">${r.date||'—'} ·
+            ${r.sf? fmtN(r.sf)+' SF · '+fmt$(r.psf)+'/SF' : (r.pac? fmt$(r.pac)+'/ac':'')}
+            · ${r.dist!=null? r.dist+' mi':''}</div>
+          <button class="btn small" style="margin-top:6px"
+            onclick='event.stopPropagation();tools.saveComp(${JSON.stringify(JSON.stringify(r))})'>Save comp</button>
+        </div>`).join('')+`
+        <div class="btnrow"><button class="btn primary" id="bovBtn" disabled
+          onclick="tools.makeBOV()">📋 One-Pager BOV (0/5)</button></div>`
+        : '<p class="hint">No recorded sales matched — widen search or add your own comps in the Sheet.</p>'}`;
+    }catch(e){ loading(false); toast('Comps query failed'); }
+  },
+  toggleComp(i){
+    const sel=state.compSel;
+    sel.has(i)? sel.delete(i) : (sel.size<5 && sel.add(i));
+    document.querySelectorAll('.comp-row').forEach(el=>{
+      const on=sel.has(+el.dataset.i);
+      el.style.borderColor=on?'var(--signal)':'var(--line)';
+      el.style.background=on?'rgba(255,122,26,.10)':'var(--panel2)';
+    });
+    const b=$('#bovBtn');
+    if(b){ b.textContent=`📋 One-Pager BOV (${sel.size}/5)`; b.disabled=sel.size<3; }
+  },
+  async makeBOV(){
+    const p=this.collect();
+    const comps=[...state.compSel].map(i=>{const r=state.compRows[i];
+      return { address:r.addr.replace(' ★',''), building_sf:r.sf||null,
+        sale_price:r.amt, price_psf:r.psf? +r.psf.toFixed(2):null,
+        sale_date:r.date||'', parcel_id:r.pid, distance_mi:r.dist,
+        acres:r.ac||null };});
+    const subject={ address:p.address, parcel_id:p.parcel_id,
+      district:p.district, class_code:p.class_code,
+      building_sf:+p.verified_sf||p.main_building_sf||p.computed_sf||null,
+      year_built:p.year_built||null, acres:p.acres||null,
+      zoning:p.zoning||'', owner_name:p.owner_name,
+      mkt_total:p.mkt_total, sale_date:p.sale_date, sale_amount:p.sale_amount,
+      photo_links:p.photo_links||'', tenants:p.tenants||'', notes:p.notes||'' };
+    onePager.show(subject, comps);
+    // save the record quietly in the background (status: one-pager)
+    api('save_bov_request',{record:{
+      parcel_id:p.parcel_id, address:p.address,
+      subject_json:JSON.stringify(subject),
+      comps_json:JSON.stringify(comps), status:'one-pager' }})
+      .catch(()=>toast('One-pager shown — Sheet save failed'));
+  },
+  async saveComp(json){
+    const r=JSON.parse(json);
+    try{ await api('save_comp',{record:{source:'CAGIS recorded sale',parcel_id:r.pid,
+      address:r.addr.replace(' ★',''), sale_date:r.date||'',
+      sale_amount:r.amt, building_sf:r.sf||'', acres:r.ac||'',
+      price_per_sf:r.psf? +r.psf.toFixed(2):'', price_per_acre:r.pac? Math.round(r.pac):'',
+      use_code:'IN', added_by:'field-app', notes:''}});
+      toast('Comp saved'); }catch(e){ toast('Save failed'); }
+  }
+};
+
+/* ------------------------------------------------ assemblage ---------- */
+const asm={
+  start(){ state.asm.on=true; state.asm.sel.clear(); $('#asmbar').classList.add('on');
+    $('#sheet').classList.remove('open'); this.count(); renderChips(); toast('Tap parcels to combine'); },
+  toggle(pid){ state.asm.sel.has(pid)?state.asm.sel.delete(pid):state.asm.sel.add(pid);
+    this.count(); renderMap(); },
+  count(){ $('#asmCount').textContent=state.asm.sel.size; },
+  cancel(){ state.asm.on=false; state.asm.sel.clear(); $('#asmbar').classList.remove('on');
+    renderChips(); renderMap(); },
+  async save(){
+    if(state.asm.sel.size<2){ toast('Select at least 2 parcels'); return; }
+    const name=prompt('Assemblage name?'); if(!name) return;
+    const ps=[...state.asm.sel].map(id=>state.parcels[id]);
+    let uni=turf.polygon(ps[0].geometry);
+    for(let i=1;i<ps.length;i++) uni=turf.union(uni,turf.polygon(ps[i].geometry));
+    const rec={ name, parcel_ids: ps.map(p=>p.parcel_id).join(', '),
+      total_acres:+ps.reduce((s,p)=>s+(+p.acres||0),0).toFixed(2),
+      total_mkt_value:ps.reduce((s,p)=>s+(+p.mkt_total||0),0),
+      geojson: JSON.stringify(uni.geometry), notes:'' };
+    loading('Saving assemblage…');
+    try{ await api('save_assemblage',{record:rec}); loading(false);
+      toast('Assemblage saved'); this.cancel();
+      L.geoJSON(uni,{style:{color:'#fff',weight:3,fillOpacity:.05,dashArray:'6 4'}}).addTo(map);
+    }catch(e){ loading(false); toast('Save failed'); }
+  }
+};
+$('#asmSave').onclick=()=>asm.save();
+$('#asmCancel').onclick=()=>asm.cancel();
+
+/* ------------------------------------------------ one-pager BOV ------- */
+function driveImg(url){
+  const m=String(url||'').match(/\/d\/([\w-]+)/)||String(url||'').match(/[?&]id=([\w-]+)/);
+  return m? 'https://drive.google.com/thumbnail?id='+m[1]+'&sz=w1200' : null;
+}
+const onePager={
+  show(subject, comps){
+    const cfg=(state.sheet&&state.sheet.Config)||{};
+    const withPsf=comps.filter(c=>c.price_psf);
+    const avgPsf=withPsf.length? withPsf.reduce((s,c)=>s+c.price_psf,0)/withPsf.length : null;
+    const sf=+subject.building_sf||null;
+    const mid=(avgPsf&&sf)? avgPsf*sf : null;
+    const photo=driveImg(String(subject.photo_links||'').split('\n')[0]);
+    let ov=$('#onepager');
+    if(!ov){ ov=document.createElement('div'); ov.id='onepager';
+      ov.className='overlay'; document.body.appendChild(ov); }
+    ov.innerHTML=`
+      <div class="noprint" style="display:flex;gap:8px;margin-bottom:12px">
+        <button class="btn primary" onclick="window.print()">Print / Save PDF</button>
+        <button class="btn" onclick="document.querySelector('#onepager').classList.remove('open')">Close</button>
+      </div>
+      <div id="bovpage">
+        <div class="bp-head">
+          <div>
+            <div class="bp-kicker">BROKER OPINION OF VALUE · PRELIMINARY</div>
+            <h1>${esc(subject.address)}</h1>
+            <div class="bp-sub">${esc((subject.district||'').split('-')[0])}, Ohio · Parcel ${esc(subject.parcel_id)}</div>
+          </div>
+          <div class="bp-brand">BROKER<em> OS</em></div>
+        </div>
+        ${photo? `<img class="bp-photo" src="${photo}" alt="Property photo">`
+               : `<div class="bp-photo bp-nophoto">No photo on file — add one from the parcel card</div>`}
+        <div class="bp-grid">
+          <div><label>Building SF</label><b>${fmtN(sf)}</b></div>
+          <div><label>Land</label><b>${subject.acres??'—'} ac</b></div>
+          <div><label>Year built</label><b>${esc(subject.year_built)||'—'}</b></div>
+          <div><label>Zoning</label><b>${esc(subject.zoning)||'—'}</b></div>
+          <div><label>Use class</label><b>${esc(subject.class_code)||'—'}</b></div>
+          <div><label>County value</label><b>${fmt$(subject.mkt_total)}</b></div>
+        </div>
+        <table class="bp-comps">
+          <thead><tr><th>Comparable sale</th><th>Date</th><th>Bldg SF</th><th>Price</th><th>$/SF</th></tr></thead>
+          <tbody>
+            ${comps.map(c=>`<tr><td>${esc(c.address)}</td><td>${esc(c.sale_date)||'—'}</td>
+              <td>${c.building_sf? fmtN(c.building_sf):'—'}</td><td>${fmt$(c.sale_price)}</td>
+              <td>${c.price_psf? '$'+c.price_psf.toFixed(2):'—'}</td></tr>`).join('')}
+            <tr class="bp-avg"><td>COMP SET AVERAGE</td><td></td><td></td><td></td>
+              <td>${avgPsf? '$'+avgPsf.toFixed(2):'—'}</td></tr>
+          </tbody>
+        </table>
+        <div class="bp-value">
+          <label>Indicated value range (comp average ±10%, preliminary)</label>
+          <b>${mid? fmt$(mid*0.9)+' – '+fmt$(mid*1.1) : 'Verify subject SF to compute'}</b>
+          ${mid? `<span>most likely ≈ ${fmt$(mid)} · ${avgPsf?'$'+avgPsf.toFixed(2):''}/SF × ${fmtN(sf)} SF</span>`:''}
+        </div>
+        <div class="bp-foot">
+          <div><b>${esc(cfg.broker_name||'')}</b> · ${esc(cfg.brokerage||'')}<br>
+            ${esc(cfg.broker_phone||'')} · ${esc(cfg.broker_email||'')}${cfg.license_no? ' · Lic. '+esc(cfg.license_no):''}</div>
+          <div class="bp-disc">Preliminary opinion for discussion only — not an appraisal. All figures from
+            public records and subject to broker verification. Comparables are recorded arm's-length
+            sales unless noted.</div>
+        </div>
+      </div>`;
+    ov.classList.add('open');
+  }
+};
+
+/* ------------------------------------------------ measure tool -------- */
+const measure={
+  on:false, pts:[], line:null, poly:null, dots:[],
+  toggle(){ this.on? this.stop() : this.start(); },
+  start(){
+    if(typeof map==='undefined'||!map){ toast('Map not loaded yet'); return; }
+    this.on=true; this.pts=[]; renderChips();
+    let box=$('#mbox');
+    if(!box){ box=document.createElement('div'); box.id='mbox';
+      box.style.cssText='position:fixed;top:104px;left:12px;right:12px;z-index:1250;'+
+        'background:var(--panel);border:1px solid var(--signal);border-radius:10px;'+
+        'padding:10px 12px;font-family:var(--mono);font-size:13px;display:flex;'+
+        'align-items:center;gap:10px';
+      box.innerHTML='<span id="mread" style="flex:1">Tap the map to start measuring</span>'+
+        '<button class="btn small" onclick="measure.undo()">Undo</button>'+
+        '<button class="btn small" onclick="measure.stop()">Done</button>';
+      document.body.appendChild(box);
+    }
+    box.style.display='flex';
+    map.on('click', measure._click);
+    $('#sheet').classList.remove('open');
+    toast('Measure mode — tap points on the map');
+  },
+  stop(){
+    this.on=false; if(typeof map!=='undefined'&&map) map.off('click', measure._click);
+    const box=$('#mbox'); if(box) box.style.display='none';
+    this.clearShapes(); this.pts=[]; renderChips();
+  },
+  undo(){ this.pts.pop(); this.draw(); },
+  clearShapes(){
+    if(this.line){map.removeLayer(this.line);this.line=null;}
+    if(this.poly){map.removeLayer(this.poly);this.poly=null;}
+    this.dots.forEach(d=>map.removeLayer(d)); this.dots=[];
+  },
+  _click(e){ measure.pts.push([e.latlng.lng, e.latlng.lat]); measure.draw(); },
+  draw(){
+    this.clearShapes();
+    const P=this.pts, read=$('#mread');
+    if(!P.length){ read.textContent='Tap the map to start measuring'; return; }
+    this.dots=P.map(p=>L.circleMarker([p[1],p[0]],{radius:4,color:'#fff',
+      fillColor:'var(--signal)',fillOpacity:1,weight:1.5}).addTo(map));
+    let txt='';
+    if(P.length>=2){
+      this.line=L.polyline(P.map(p=>[p[1],p[0]]),{color:'#ff7a1a',weight:2.5,dashArray:'6 5'}).addTo(map);
+      const ft=turf.length(turf.lineString(P),{units:'miles'})*5280;
+      txt='LEN '+Math.round(ft).toLocaleString()+' ft';
+    }
+    if(P.length>=3){
+      const ring=P.concat([P[0]]);
+      this.poly=L.polygon(P.map(p=>[p[1],p[0]]),{color:'#ff7a1a',weight:1,
+        fillColor:'#ff7a1a',fillOpacity:.18}).addTo(map);
+      const m2=turf.area(turf.polygon([ring]));
+      const sqft=m2*10.7639, ac=sqft/43560;
+      txt+='  ·  AREA '+Math.round(sqft).toLocaleString()+' SF ('+ac.toFixed(2)+' ac)';
+    }
+    read.textContent=txt||'1 point — tap another';
+  }
+};
+
+/* ------------------------------------------------ list / callsheet ---- */
+const ui={
+  openList(){
+    const rows=Object.values(state.parcels).filter(passesFilters)
+      .sort((a,b)=>b.score-a.score).slice(0,50);
+    $('#listBody').innerHTML=rows.map((p,i)=>`
+      <div class="list-item" onclick="ui.closeList();openCard('${p.parcel_id}')">
+        <b>${i+1}. [${p.score}]</b> ${esc(p.address)}
+        <div class="sub">${esc(p.owner_name)} · ${esc((p.district||'').split('-')[0])}
+          · ${fmtN(+p.verified_sf||p.main_building_sf)} SF · ${fmt$(p.mkt_total)}<br>
+          ${esc(p.score_parts.parts.map(x=>x[0]).join(' · '))}</div>
+      </div>`).join('')||'<p class="hint">Nothing matches the current filters.</p>';
+    $('#listView').classList.add('open');
+  },
+  closeList(){ $('#listView').classList.remove('open'); },
+  openSettings(){
+    $('#cfgUrl').value=state.cfg.url||''; $('#cfgKey').value=state.cfg.key||'';
+    $('#cfgPlaces').value=state.cfg.places||'';
+    $('#settings').classList.add('open');
+  },
+  closeSettings(){ $('#settings').classList.remove('open'); }
+};
+$('#btnList').onclick=()=>ui.openList();
+$('#btnSettings').onclick=()=>ui.openSettings();
+$('#btnRefresh').onclick=()=>{ map&&(map._fitted=true); loadAll(true).catch(()=>loading(false)); };
+$('#cfgSave').onclick=()=>{
+  state.cfg={url:$('#cfgUrl').value.trim(), key:$('#cfgKey').value.trim(),
+    places:$('#cfgPlaces').value.trim()};
+  localStorage.setItem('bos_cfg',JSON.stringify(state.cfg));
+  ui.closeSettings(); loadAll(false).catch(()=>loading(false));
+};
+$('#cfgClearCache').onclick=()=>{ localStorage.removeItem('bos_county_v3');
+  $('#cfgStatus').textContent='County cache cleared — next load pulls fresh from CAGIS.'; };
+$('#btnPushCallsheet').onclick=async ()=>{
+  const rows=Object.values(state.parcels).filter(passesFilters)
+    .sort((a,b)=>b.score-a.score).slice(0,25)
+    .map((p,i)=>({rank:i+1,parcel_id:p.parcel_id,address:p.address,
+      owner_name:p.owner_name,phone:p.phone||'',score:p.score,
+      reason:p.score_parts.parts.map(x=>x[0]).join('; '),
+      opener:'', status:p.status||'new'}));
+  loading('Pushing call sheet…');
+  try{ await api('save_callsheet',{rows}); loading(false);
+    toast('Top 25 pushed — ask Claude to write the openers'); }
+  catch(e){ loading(false); toast('Push failed'); }
+};
+
+/* ------------------------------------------------ boot ---------------- */
+$('#btnBase').textContent = state.basemap==='sat' ? '🌘' : '🛰';
+(async function boot(){
+  if(!state.cfg.url){ ui.openSettings();
+    $('#cfgStatus').textContent='First run: paste your Apps Script URL and API key, then Save & load. The map loads county data either way.'; }
+  try{ await loadAll(false); }
+  catch(e){ loading(false); toast('Load error: '+e.message); console.error(e); }
+})();
+</script>
+</body>
+</html>
